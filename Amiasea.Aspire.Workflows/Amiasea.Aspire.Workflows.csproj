@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\aspire-contract\src\Amiasea.Aspire.Contract\Amiasea.Aspire.Contract.csproj" />
+  </ItemGroup>
+    
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.1" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
+    <PackageReference Include="Aspire.Hosting" Version="17.0.1" />
+    
+    <PackageReference Include="Aspire.Hosting.Azure.Sql" Version="17.0.1" />
+    <PackageReference Include="WolverineFx" Version="6.67.1" />
+  </ItemGroup>
+
+</Project>
