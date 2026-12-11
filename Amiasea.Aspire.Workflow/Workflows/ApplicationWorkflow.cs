@@ -1,17 +1,19 @@
 using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
-using Amiasea.Aspire.Contract;
+using Amiasea.Aspire.Workflow.Contract;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Amiasea.Aspire.Workflows;
+namespace Amiasea.Aspire.Workflow;
 
-public sealed record UiTestOptions(
-    string ImageTag = "latest");
+public sealed class ApplicationWorkflowOptions : WorkflowOptions
+{
+  public string ImageTag { get; set; } = "latest";
+}
 
-public sealed class UiTestWorkflow(
+public sealed class ApplicationWorkflow(
     [FromKeyedServices("data")] DataWorkflow dataWorkflow,
-    SchemaGenWorkflow schemaGen) : WorkflowResource
+    SchemaGenWorkflow schemaGen) : WorkflowResource<ApplicationWorkflowOptions>
 {
     private readonly string _instanceId = Guid.NewGuid().ToString("N");
 
@@ -19,12 +21,10 @@ public sealed class UiTestWorkflow(
     private IResourceBuilder<ContainerResource> _ui = null!;
     private bool _isolationLevelReadUncommitted;
 
-    private UiTestOptions Settings => Options.Get<UiTestOptions>() ?? new UiTestOptions();
-
     protected override void RegisterCommands()
     {
         RegisterStartCommand(
-            displayName: "Start UI Test",
+            displayName: "Application",
             customHandler: async context =>
             {
                 var value = context.Arguments.GetString("isolation-level-read-uncommitted");
@@ -64,24 +64,20 @@ public sealed class UiTestWorkflow(
         RegisterStopCommand(displayName: "Stop UI Test");
     }
 
+    /// <summary>
+    /// Structural registration only. No DI services or CapabilityCatalog allowed here.
+    /// </summary>
     public override void Configure()
     {
-        var nugetConfigPath = GetContext<NuGetConfigPath>();
-
         // API
         _api = Builder
-            .AddContainer($"api-{_instanceId}", "amiasea/aspnetcore-host-api", Settings.ImageTag)
+            .AddContainer($"api-{_instanceId}", "amiasea/aspnetcore-host-api", Options.ImageTag)
             .WithImageRegistry("ghcr.io")
             .WithImagePullPolicy(ImagePullPolicy.Always)
             .WithResourceTypeDisplayName("API")
-            .WithNuGetConfig(nugetConfigPath.Value)
-            .WithBindMount(Catalog.CapabilitiesHostRoot, "/external")
             .WithReference(dataWorkflow.Database)
             .WithEnvironment(context =>
             {
-                context.EnvironmentVariables["ASPNETCORE_ENVIRONMENT"] = "Development";
-                context.EnvironmentVariables["Configuration"] = "Debug";
-                context.EnvironmentVariables["CapabilityProjects"] = Catalog.ApiReferenceList;
                 context.EnvironmentVariables["ASPNETCORE_URLS"] = "http://+:8080";
                 context.EnvironmentVariables["DataCore__ConnectionString"] = dataWorkflow.Database;
                 context.EnvironmentVariables["DataCore__IsolationLevelReadUncommitted"] =
@@ -107,19 +103,11 @@ public sealed class UiTestWorkflow(
 
         // UI
         _ui = Builder
-            .AddContainer($"ui-{_instanceId}", "amiasea/blazor-host-ui", Settings.ImageTag)
+            .AddContainer($"ui-{_instanceId}", "amiasea/blazor-host-ui", Options.ImageTag)
             .WithImageRegistry("ghcr.io")
             .WithImagePullPolicy(ImagePullPolicy.Always)
             .WithResourceTypeDisplayName("UI")
-            .WithNuGetConfig(nugetConfigPath.Value)
-            .WithBindMount(Catalog.CapabilitiesHostRoot, "/external")
-            .WithEnvironment(context =>
-            {
-                context.EnvironmentVariables["ASPNETCORE_ENVIRONMENT"] = "Development";
-                context.EnvironmentVariables["Configuration"] = "Debug";
-                context.EnvironmentVariables["CapabilityProjects"] = Catalog.UiReferenceList;
-                context.EnvironmentVariables["ASPNETCORE_URLS"] = "http://+:8080";
-            })
+            .WithEnvironment("ASPNETCORE_URLS", "http://+:8080")
             .WithEnvironment("Api__GraphQlEndpoint", ReferenceExpression.Create($"{graphqlEndpoint}/graphql"))
             .WithLifetime(ContainerLifetime.Session)
             .WithExplicitStart()
@@ -135,6 +123,50 @@ public sealed class UiTestWorkflow(
                 {
                     url.DisplayText = "Blazor UI";
                 });
+    }
+
+    /// <summary>
+    /// Called by WorkflowEngine on BeforeStartEvent.
+    /// Safe to resolve services and finish configuring the resource.
+    /// </summary>
+    protected override void ConfigureResources(IServiceProvider services)
+    {
+        var catalog = services.GetRequiredService<CapabilityCatalog>();
+        var nugetConfig = services.GetRequiredService<NuGetConfigPath>();
+
+        (_api, _ui) = catalog.SourceKind switch
+        {
+            CapabilitySourceKind.SolutionFile => (
+                _api
+                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
+                    .WithEnvironment("Configuration", "Debug")
+                    .WithEnvironment("CapabilityProjects", catalog.ApiReferenceList)
+                    .WithBindMount(catalog.CapabilitiesHostRoot, "/external"),
+                _ui
+                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
+                    .WithEnvironment("Configuration", "Debug")
+                    .WithEnvironment("CapabilityProjects", catalog.UiReferenceList)
+                    .WithBindMount(catalog.CapabilitiesHostRoot, "/external")
+            ),
+
+            CapabilitySourceKind.LockFile => (
+                _api
+                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Production")
+                    .WithEnvironment("Configuration", "Release")
+                    .WithEnvironment("CapabilityPackages", catalog.ApiReferenceList),
+                _ui
+                    .WithNuGetConfig(nugetConfig.Value)
+                    .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Production")
+                    .WithEnvironment("Configuration", "Release")
+                    .WithEnvironment("CapabilityPackages", catalog.UiReferenceList)
+            ),
+
+            _ => throw new System.Diagnostics.UnreachableException(
+                $"Unsupported source kind: {catalog.SourceKind}")
+        };
     }
 
     protected override async Task StartCoreAsync(CancellationToken cancellationToken)

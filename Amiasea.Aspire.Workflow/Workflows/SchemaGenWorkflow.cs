@@ -1,29 +1,29 @@
 using System.Text.Json;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
-using Amiasea.Aspire.Contract;
+using Amiasea.Aspire.Workflow.Contract;
 using Microsoft.Extensions.DependencyInjection;
 using JasperFx.Core;
 
-namespace Amiasea.Aspire.Workflows;
+namespace Amiasea.Aspire.Workflow;
 
-public sealed record SchemaGenOptions(
-    string? StagingOutputDirectory = null,
-    string ImageTag = "latest");
+public sealed class SchemaGenWorkflowOptions : WorkflowOptions
+{
+    public string? StagingOutputDirectory { get; set; }
+    public string ImageTag { get; set; } = "latest";
+}
 
-public sealed class SchemaGenWorkflow : WorkflowResource
+public sealed class SchemaGenWorkflow : WorkflowResource<SchemaGenWorkflowOptions>
 {
     public IResourceBuilder<ContainerResource> SchemaGen { get; private set; } = null!;
-
-    private SchemaGenOptions Settings => Options.Get<SchemaGenOptions>() ?? new SchemaGenOptions();
 
     private string FullStagingDir
     {
         get
         {
-            if (!string.IsNullOrWhiteSpace(Settings.StagingOutputDirectory))
+            if (!string.IsNullOrWhiteSpace(Options.StagingOutputDirectory))
             {
-                return Path.GetFullPath(Settings.StagingOutputDirectory);
+                return Path.GetFullPath(Options.StagingOutputDirectory);
             }
 
             var folderName = ServiceKey is null
@@ -52,32 +52,46 @@ public sealed class SchemaGenWorkflow : WorkflowResource
         RegisterStopCommand(displayName: "Stop GraphQL Schema Generation");
     }
 
+    /// <summary>
+    /// Structural registration only. No DI services or CapabilityCatalog allowed here.
+    /// </summary>
     public override void Configure()
     {
         Directory.CreateDirectory(FullStagingDir);
 
-        var nugetConfigPath = GetContext<NuGetConfigPath>();
         var containerName = ServiceKey is null
             ? "graphql-schema-gen"
             : $"graphql-schema-gen-{ServiceKey.ToString()!.PascalToKebabCase()}";
 
         SchemaGen = Builder
-            .AddContainer(containerName, "amiasea/aspnetcore-graphql-schema-gen", Settings.ImageTag)
+            .AddContainer(containerName, "amiasea/aspnetcore-graphql-schema-gen", Options.ImageTag)
             .WithImageRegistry("ghcr.io")
             .WithImagePullPolicy(ImagePullPolicy.Always)
             .WithResourceTypeDisplayName("GraphQL Schema Generator")
             .WithEntrypoint("pwsh")
             .WithArgs("./Entrypoint.ps1", "/out")
-            .WithNuGetConfig(nugetConfigPath.Value)
-            .WithEnvironment(context =>
-            {
-                context.EnvironmentVariables["CapabilityProjects"] = Catalog.ApiReferenceList;
-            })
-            .WithBindMount(Catalog.CapabilitiesHostRoot, "/external")
             .WithBindMount(FullStagingDir, "/out")
             .WithLifetime(ContainerLifetime.Session)
             .WithParentRelationship(this)
             .WithExplicitStart();
+    }
+
+    /// <summary>
+    /// Called by WorkflowEngine on BeforeStartEvent.
+    /// Safe to resolve services and finish configuring the resource.
+    /// </summary>
+    protected override void ConfigureResources(IServiceProvider services)
+    {
+        var catalog = services.GetRequiredService<CapabilityCatalog>();
+        var nugetConfig = services.GetRequiredService<NuGetConfigPath>();
+
+        SchemaGen
+            .WithNuGetConfig(nugetConfig.Value)
+            .WithEnvironment(context =>
+            {
+                context.EnvironmentVariables["CapabilityProjects"] = catalog.ApiReferenceList;
+            })
+            .WithBindMount(catalog.CapabilitiesHostRoot, "/external");
     }
 
     protected override async Task StartCoreAsync(CancellationToken cancellationToken)
@@ -146,6 +160,8 @@ public sealed class SchemaGenWorkflow : WorkflowResource
 
     private void DistributeSchemasToClientProjects(string fullStagingDir)
     {
+        var catalog = Services.GetRequiredService<CapabilityCatalog>();
+
         var generatedSchemas = Directory.GetFiles(fullStagingDir, "*.graphql", SearchOption.TopDirectoryOnly);
         if (generatedSchemas.Length == 0)
         {
@@ -155,7 +171,7 @@ public sealed class SchemaGenWorkflow : WorkflowResource
 
         var unmatchedSchemas = new HashSet<string>(generatedSchemas, StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (capabilityName, clientProjectDir) in Catalog.ClientProjectDirectoriesByCapability)
+        foreach (var (capabilityName, clientProjectDir) in catalog.ClientProjectDirectoriesByCapability)
         {
             var matchingSchemas = generatedSchemas
                 .Where(file =>
@@ -192,10 +208,14 @@ public sealed class SchemaGenWorkflow : WorkflowResource
         }
     }
 
-    public string[] GetDistributedSchemaFiles() =>
-        Catalog.ClientProjectDirectoriesByCapability.Values
+    public string[] GetDistributedSchemaFiles()
+    {
+        var catalog = Services.GetRequiredService<CapabilityCatalog>();
+
+        return catalog.ClientProjectDirectoriesByCapability.Values
             .Select(dir => Path.Combine(dir, "Schemas"))
             .Where(Directory.Exists)
             .SelectMany(dir => Directory.GetFiles(dir, "*.graphql", SearchOption.TopDirectoryOnly))
             .ToArray();
+    }
 }
