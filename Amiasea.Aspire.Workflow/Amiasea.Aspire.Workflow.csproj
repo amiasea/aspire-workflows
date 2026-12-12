@@ -3,11 +3,22 @@
     <TargetFramework>net11.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+
+    <PackageId>Amiasea.Aspire.Workflow</PackageId>
+    <Title>Amiasea Aspire Workflow</Title>
+    <Description>Amiasea Aspire Workflow</Description>
+    <Authors>Amiasea</Authors>
+    <Company>Amiasea</Company>
+    <Product>Amiasea Aspire Workflow</Product>
+    <Copyright>Copyright © Amiasea</Copyright>
+    <PackageTags>amiasea;aspire;workflow</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/amiasea/aspire-workflow</RepositoryUrl>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\aspire-workflow-contract\src\Amiasea.Aspire.Workflow.Contract\Amiasea.Aspire.Workflow.Contract.csproj" />
-    <!-- <PackageReference Include="Amiasea.Aspire.Workflow.Contract" Version="1.0.3"/> -->
+    <PackageReference Include="Amiasea.Aspire.Workflow.Contract" Version="1.0.5"/>
   </ItemGroup>
     
   <ItemGroup>

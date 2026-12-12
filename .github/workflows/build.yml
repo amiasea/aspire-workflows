@@ -1,0 +1,111 @@
+name: Build Aspire Workflow
+
+on:
+  workflow_call:
+    inputs:
+      package-version:
+        description: NuGet package version to build
+        required: true
+        type: string
+      restore-role-arn:
+        description: AWS IAM role ARN for CodeArtifact restore
+        required: true
+        type: string
+      codeartifact-nuget-url:
+        description: CodeArtifact NuGet endpoint
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6.0.0
+        with:
+          dotnet-version: 11.0.x
+          dotnet-quality: preview
+
+      - name: Validate CodeArtifact endpoint
+        id: repository
+        env:
+          NUGET_URL: ${{ inputs.codeartifact-nuget-url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$NUGET_URL" =~ ^https://[^/]+/nuget/([a-z0-9][a-z0-9-]*)/v3/index\.json$ ]]; then
+            echo "::error::Invalid CodeArtifact NuGet endpoint."
+            exit 1
+          fi
+
+          echo "name=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials through OIDC
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ inputs.restore-role-arn }}
+          aws-region: ${{ vars.AWS_REGION }}
+          allowed-account-ids: ${{ vars.AWS_ACCOUNT_ID }}
+
+      - name: Configure CodeArtifact NuGet source
+        env:
+          REPOSITORY: ${{ steps.repository.outputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          aws codeartifact login \
+            --tool dotnet \
+            --domain "${{ vars.AWS_CODEARTIFACT_DOMAIN }}" \
+            --domain-owner "${{ vars.AWS_ACCOUNT_ID }}" \
+            --repository "$REPOSITORY" \
+            --region "${{ vars.AWS_REGION }}"
+
+      - name: Restore
+        run: dotnet restore src/Amiasea.Aspire.Workflow/Amiasea.Aspire.Workflow.csproj
+
+      - name: Build
+        run: |
+          dotnet build src/Amiasea.Aspire.Workflow/Amiasea.Aspire.Workflow.csproj \
+            --configuration Release \
+            --no-restore
+
+      - name: Run tests (if present)
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          test_projects=(tests/**/*.csproj)
+          for proj in "${test_projects[@]}"; do
+            dotnet test "$proj" --configuration Release
+          done
+
+      - name: Pack Amiasea.Aspire.Workflow
+        run: |
+          set -euo pipefail
+
+          dotnet pack \
+            src/Amiasea.Aspire.Workflow/Amiasea.Aspire.Workflow.csproj \
+            --configuration Release \
+            --no-restore \
+            --output artifacts \
+            -p:PackageVersion="${{ inputs.package-version }}"
+
+      - name: Upload NuGet package
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: nuget-package
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+          retention-days: 14
