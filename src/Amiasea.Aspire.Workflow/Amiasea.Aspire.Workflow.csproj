@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
+    <IsPackable>true</IsPackable>
     <PackageId>Amiasea.Aspire.Workflow</PackageId>
     <Title>Amiasea Aspire Workflow</Title>
     <Description>Amiasea Aspire Workflow</Description>
@@ -22,8 +23,6 @@
   </ItemGroup>
     
   <ItemGroup>
-    <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.1" />
-    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
     <PackageReference Include="Aspire.Hosting" Version="17.0.1" />
     
     <PackageReference Include="Aspire.Hosting.Azure.Sql" Version="17.0.1" />
